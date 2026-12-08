@@ -1,0 +1,7 @@
+/public/
+/resources/_gen/
+.hugo_build.lock
+/work/
+/ideas.md
+.claude/settings.local.json
+/.scratch/

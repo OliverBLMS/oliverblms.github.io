@@ -1,0 +1,7 @@
+{{ define "main" }}
+<ul class="list">
+  {{ range (where site.RegularPages "Section" "posts").ByDate.Reverse }}
+    {{ partial "list/item.html" . }}
+  {{ end }}
+</ul>
+{{ end }}

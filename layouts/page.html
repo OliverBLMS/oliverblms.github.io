@@ -1,0 +1,12 @@
+{{ define "main" }}
+<article>
+  <h1>{{ .Title }}</h1>
+  {{ if eq .Section "posts" }}
+    <div class="meta">{{ partial "utils/date.html" .Date }} · {{ .ReadingTime }} min read</div>
+  {{ end }}
+  {{ .Content }}
+</article>
+{{ if eq .Section "posts" }}
+  <p><a href="{{ site.Home.RelPermalink }}">← All writing</a></p>
+{{ end }}
+{{ end }}

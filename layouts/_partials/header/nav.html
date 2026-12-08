@@ -1,0 +1,4 @@
+<nav>
+  <a href="{{ site.Home.RelPermalink }}">Writing</a>
+  {{ with site.Home.OutputFormats.Get "rss" }}<a href="{{ .RelPermalink }}">RSS</a>{{ end }}
+</nav>

@@ -1,0 +1,18 @@
+baseURL     = 'https://oliverblms.github.io/'   # user site, root path; CI also passes --baseURL from Pages
+locale      = 'en-GB'                           # replaces languageCode (deprecated v0.158.0); text uses British spelling
+title       = 'oliverblms'                      # shown top-left, in <title>, og:site_name and RSS
+timeZone    = 'Europe/Brussels'                 # dates without offsets parse in it; matches TZ in the workflow
+buildDrafts = false                             # never set to true; local preview uses hugo server -D
+disableKinds = ['taxonomy', 'term']             # no tags, so no /tags/ or /categories/ pages
+
+[permalinks]
+  posts = '/posts/:slugorcontentbasename/'      # no date in the URL; fixed from the first Post on
+
+[services.rss]
+  limit = -1                                    # every Post in the feed (Hugo's default)
+
+# [params]
+#   description = '...'   # optional, not set at launch: the home page's meta description and og:description
+
+[module.hugoVersion]
+  min = '0.171.2'                               # warns (does not fail) on an older Hugo

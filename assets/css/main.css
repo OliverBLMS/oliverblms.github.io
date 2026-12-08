@@ -1,0 +1,41 @@
+/* Variant E: Plain list base + Book page serif body. Dark mode follows the system. */
+:root {
+  color-scheme: light dark;
+  --bg:    light-dark(#fff, #111);
+  --fg:    light-dark(#222, #ddd);
+  --muted: light-dark(#666, #999);
+  --link:  light-dark(#2a5bd7, #8ab4f8);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+  font: 18px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+a { color: var(--link); }
+
+main, body > header, body > footer { max-width: 36rem; margin: 0 auto; padding: 0 1.25rem; }
+
+body > header { display: flex; justify-content: space-between; align-items: baseline; padding-top: 2.5rem; padding-bottom: 1.5rem; }
+body > header .name { font-weight: 700; color: var(--fg); text-decoration: none; }
+body > header nav a { margin-left: 1rem; color: var(--muted); text-decoration: none; }
+
+.list { list-style: none; padding: 0; }
+.list li { display: flex; gap: 1.25rem; padding: .5rem 0; }
+.list time { font: .85em ui-monospace, Consolas, monospace; color: var(--muted); flex: 0 0 6.5rem; padding-top: .2em; }
+.list a { text-decoration: none; }
+.list a:hover { text-decoration: underline; }
+.list p { margin: .1rem 0 0; color: var(--muted); font-size: .9em; }
+
+article h1 { font-size: 1.7rem; line-height: 1.25; margin: 0 0 .25rem; }
+article .meta { color: var(--muted); font: .85em ui-monospace, Consolas, monospace; margin-bottom: 2rem; }
+article p { font: 20px/1.65 Charter, "Bitstream Charter", "Iowan Old Style", Georgia, serif; }
+article a { text-decoration-thickness: 1px; text-underline-offset: 3px; }
+
+body > footer { color: var(--muted); font-size: .85em; padding-top: 3rem; padding-bottom: 6rem; }
+
+@media (max-width: 520px) {
+  .list li { flex-direction: column; gap: 0; }
+}
