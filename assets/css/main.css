@@ -16,7 +16,7 @@ body {
 }
 a { color: var(--link); }
 
-main, body > header, body > footer { max-width: 36rem; margin: 0 auto; padding: 0 1.25rem; }
+main, body > header, body > footer { max-width: 52rem; margin: 0 auto; padding: 0 1.25rem; }
 
 body > header { display: flex; justify-content: space-between; align-items: baseline; padding-top: 2.5rem; padding-bottom: 1.5rem; }
 body > header .name { font-weight: 700; color: var(--fg); text-decoration: none; }
