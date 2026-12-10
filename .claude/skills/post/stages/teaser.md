@@ -15,6 +15,7 @@
 - It argues the point; the Summary describes the Post. Never copy the title or the Summary. Never "In this post I…".
 - No hashtags (the author may add up to 2 by hand at the Checkpoint). No emoji. No bait ("comment X", "agree?", "thoughts?", "link in comments").
 - Last line: a plain lead-in that can vary ("Full post:", "More here:", "I wrote it up here:") and the real URL, on its own line.
+- It states no outside fact (a number, a finding, what a source says) that the Post doesn't. The Teaser inherits the Post's Fact trace and needs none of its own.
 - British spelling.
 
 ## Steps

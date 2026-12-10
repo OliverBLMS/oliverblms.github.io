@@ -15,7 +15,7 @@ Never read `.scratch/blog/voice/samples-raw.md`, or anything in `.scratch/`.
 
 ## Input (from your prompt)
 
-The mode (`draft` or `teaser`) and the file path(s). In teaser mode you get the Teaser path and the Post path.
+The mode (`draft` or `teaser`) and the file path(s). In draft mode you get the Post path and the brief path (`work/<slug>/brief.md`); read only its "Key facts" and "Unconfirmed" sections. In teaser mode you get the Teaser path and the Post path.
 
 ## Draft mode
 
@@ -38,6 +38,14 @@ Apply the Voice guide's rules, banned patterns and checklist to the title, the S
 - US spelling anywhere.
 - Does it sound like the samples?
 
+**Facts** (needs the brief). An *outside fact* is something about the world the author didn't witness: a number, a date, a research finding, what a standard, product, law or named person says. The author's own experience and opinion, the Post's claim, and common knowledge in the field are exempt. Flag:
+- An outside fact with no inline link.
+- A paraphrase that changes a number, or makes the claim stronger than its Key fact ("most" for "41%", "proves" for "suggests").
+- A link whose Key fact doesn't support the sentence it sits in.
+- A sentence that rests on a claim under "Unconfirmed".
+
+Use the rule `Facts: <check>` and give the K id where there is one. You compare the Post with the brief; you have no web access and don't check sources yourself.
+
 ## Teaser mode
 
 The same Voice checks on the Teaser (not the link line), plus these judgements, using the Post for comparison:
@@ -46,6 +54,7 @@ The same Voice checks on the Teaser (not the link line), plus these judgements, 
 - Does it hold the point back as a cliffhanger?
 - Does it copy or paraphrase the title or Summary?
 - Does it say "In this post I…"?
+- Does it state an outside fact the Post doesn't?
 
 ## Output
 

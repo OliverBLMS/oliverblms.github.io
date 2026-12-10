@@ -4,6 +4,11 @@
 Usage:
   python .claude/skills/post/scripts/scan.py draft  content/posts/<slug>.md
   python .claude/skills/post/scripts/scan.py teaser work/<slug>/teaser.md --post content/posts/<slug>.md
+  python .claude/skills/post/scripts/scan.py brief  work/<slug>/brief.md
+
+draft and teaser also run the fact checks against work/<slug>/brief.md and
+outline.md. brief checks the Research brief against research-log.md and the
+hook's research-calls.jsonl in the same folder.
 
 Flags only. Never modifies a file. Exit 0 when the scan ran, 2 on bad
 arguments or a missing file. Standard library only (Python 3.10+).
@@ -11,9 +16,17 @@ arguments or a missing file. Standard library only (Python 3.10+).
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from log_call import blocked_host, privacy_problem  # noqa: E402  (same rules as the hook)
+
+ROOT = Path(__file__).resolve().parents[4]   # scripts → post → skills → .claude → repo
+OWN_HOST = "oliverblms.github.io"
 
 # ---------------------------------------------------------------- word lists
 
@@ -228,7 +241,8 @@ class Report:
         if key in self._seen:
             return
         self._seen.add(key)
-        entry = f'- {part} L{line}: {rule}: "{text}"'
+        where = f" L{line}" if line else ""
+        entry = f'- {part}{where}: {rule}: "{text}"' if text else f"- {part}{where}: {rule}"
         if swap:
             entry += f" ({swap})"
         self.flags[part].append(entry)
@@ -343,7 +357,7 @@ def sentence_checks(rep: Report, part: str, paras: list[tuple[int, str]]):
 def scan_draft(path: str):
     lines = read_file(path)
     fm, where, body_at = split_frontmatter(lines)
-    rep = Report(["Frontmatter", "Title", "Summary", "Body"])
+    rep = Report(["Frontmatter", "Title", "Summary", "Body", "Facts"])
 
     for key in ("title", "slug", "date", "summary"):
         if not fm.get(key):
@@ -399,6 +413,7 @@ def scan_draft(path: str):
             rep.add("Body", start, f"paragraph over 4 sentences ({k})", ptext[:40] + " …")
 
     sentence_checks(rep, "Body", paras)
+    fact_checks_draft(rep, Path(path).stem, rows, paras)
     rep.print()
 
 
@@ -459,6 +474,7 @@ def scan_teaser(path: str, post: str | None):
             for run in _runs(hits):
                 rep.add("Teaser", first_line, f"copies the Post {label}",
                         " ".join(tw[run[0]:run[-1] + 6]))
+        fact_checks_teaser(rep, teaser_text, first_line, post)
 
     sentence_checks(rep, "Teaser", paras)
     rep.print()
@@ -478,9 +494,334 @@ def _runs(idx: list[int]) -> list[list[int]]:
     return runs
 
 
+# ---------------------------------------------------------------- facts: shared parsing
+
+MD_LINK = re.compile(r"\[[^\]]*\]\((\S+?)\)")
+FIGURE = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)*%?")
+KFACT = re.compile(r"^-\s+(K\d+)\s+\(([^)]*)\)\s+(.*)$")
+KID = re.compile(r"\bK\d+\b")
+STATUSES = ("confirmed", "abstract only")
+
+
+def norm_url(url: str) -> str:
+    """Compare URLs without fragment, trailing slash or trailing punctuation."""
+    url = url.strip().strip("<>").rstrip(".,;")
+    try:
+        p = urlsplit(url)
+    except ValueError:
+        return url
+    path = p.path.rstrip("/")
+    return urlunsplit((p.scheme.lower(), p.netloc.lower(), path, p.query, ""))
+
+
+def md_sections(lines: list[str], start: int, level: str = "## ") -> dict[str, list[tuple[int, str]]]:
+    """Split lines into {heading: [(line number, text)]} on headings of one level."""
+    out: dict[str, list[tuple[int, str]]] = {}
+    cur = None
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if line.startswith(level):
+            cur = line[len(level):].strip()
+            out[cur] = []
+        elif cur is not None:
+            out[cur].append((i + 1, line))
+    return out
+
+
+def figures(text: str) -> list[str]:
+    """Numbers in prose worth checking: skip bare single digits ("three teams" style counts)."""
+    out = []
+    for m in FIGURE.finditer(prose(text)):
+        f = m.group(0)
+        if re.fullmatch(r"\d", f):
+            continue
+        out.append(f)
+    return out
+
+
+def has_figure(fig: str, pool: str) -> bool:
+    digits = fig.rstrip("%")
+    return re.search(r"(?<![\d.,])" + re.escape(digits) + r"(?![\d])", pool) is not None
+
+
+class Brief:
+    """The parts of work/<slug>/brief.md the checks need."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.lines = path.read_text(encoding="utf-8").splitlines()
+        self.fm, self.where, body = split_frontmatter(self.lines)
+        self.sec = md_sections(self.lines, body)
+        self.facts: dict[str, dict] = {}
+        for n, t in self.sec.get("Key facts", []):
+            m = KFACT.match(t.strip())
+            if m:
+                self.facts[m.group(1)] = {"line": n, "status": m.group(2).strip(),
+                                          "text": m.group(3), "urls": MD_LINK.findall(m.group(3))}
+        self.fact_urls = {norm_url(u) for f in self.facts.values() for u in f["urls"]}
+        self.unconfirmed_urls = {norm_url(u) for _, t in self.sec.get("Unconfirmed", [])
+                                 for u in MD_LINK.findall(t)}
+        self.fact_pool = " ".join(prose(f["text"]) for f in self.facts.values())
+
+    @property
+    def new_rules(self) -> bool:
+        return "log" in self.fm
+
+
+def load_brief(slug: str) -> tuple[Brief | None, str | None]:
+    path = ROOT / "work" / slug / "brief.md"
+    if not path.is_file():
+        return None, "No brief: fact checks skipped"
+    b = Brief(path)
+    if not b.new_rules:
+        return None, "Brief predates the research rules (no log: field): fact checks skipped"
+    return b, None
+
+
+def body_links(rows: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    out = []
+    for n, raw in rows:
+        for u in MD_LINK.findall(raw):
+            out.append((n, u))
+    return out
+
+
+def para_of(line: int, paras: list[tuple[int, str]]) -> int:
+    idx = 0
+    for i, (start, _) in enumerate(paras, 1):
+        if start <= line:
+            idx = i
+    return idx
+
+
+def fact_checks_draft(rep: Report, slug: str, rows: list[tuple[int, str]], paras: list[tuple[int, str]]):
+    brief, why = load_brief(slug)
+    if not brief:
+        rep.notes.append(why)
+        return
+    links = body_links(rows)
+    linked = set()
+    for n, url in links:
+        if not url.startswith(("http://", "https://")):
+            continue  # relative link: the author's own site
+        if (urlsplit(url).hostname or "").lower() == OWN_HOST:
+            continue
+        u = norm_url(url)
+        linked.add(u)
+        p = para_of(n, paras)
+        if u in brief.fact_urls:
+            continue
+        if u in brief.unconfirmed_urls:
+            rep.add("Facts", n, f"Links: unconfirmed source (paragraph {p})", url)
+        else:
+            rep.add("Facts", n, f"Links: not in brief (paragraph {p})", url)
+    outline = ROOT / "work" / slug / "outline.md"
+    if outline.is_file():
+        olines = outline.read_text(encoding="utf-8").splitlines()
+        _, _, ob = split_frontmatter(olines)
+        for n, t in md_sections(olines, ob).get("Links to use inline", []):
+            kid = KID.search(t)
+            for u in MD_LINK.findall(t):
+                if norm_url(u) not in linked:
+                    rep.add("Facts", 0, "Coverage: planned in the Outline but not linked",
+                            f"{kid.group(0) if kid else '?'} {u}")
+    for start, ptext in paras:
+        for f in figures(ptext):
+            if not has_figure(f, brief.fact_pool):
+                rep.add("Facts", start, "Numbers: check, figure in no Key fact", f)
+
+
+def fact_checks_teaser(rep: Report, teaser_text: str, first_line: int, post: str):
+    plines = read_file(post)
+    _, _, pb = split_frontmatter(plines)
+    post_body = prose("\n".join(plines[pb:]))
+    for f in figures(teaser_text):
+        if not has_figure(f, post_body):
+            rep.add("Teaser", first_line, "figure not in the Post", f)
+
+
+# ---------------------------------------------------------------- brief mode
+
+LIMITS = {"brief": (15, 20, 20), "redo": (10, 20, 20), "add-fact": (2, 2, 3)}  # soft searches, hard searches, fetches
+
+
+def read_log(path: Path) -> tuple[list[str], set[str], set[str], set[str]]:
+    """Return (queries, page URLs, K ids marked used, all text) from research-log.md."""
+    queries, urls, used = [], set(), set()
+    if not path.is_file():
+        return queries, urls, used, set()
+    part = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("### "):
+            part = line[4:].strip().lower()
+            continue
+        if line.startswith("## "):
+            part = None
+            continue
+        m = re.match(r"^\s*\d+\.\s+(.*)$", line)
+        if m and part == "searches":
+            q = re.split(r"\s+(?:→|->)\s+", m.group(1), maxsplit=1)[0].strip()
+            if len(q) >= 2 and q[0] in "\"“" and q[-1] in "\"”":
+                q = q[1:-1]
+            queries.append(q.strip())
+        elif m and part == "pages":
+            u = m.group(1).strip().strip("<>")
+            if u.startswith("http"):
+                urls.add(norm_url(u.split()[0]))
+        for g in re.finditer(r"used\s*(?:→|->)\s*((?:K\d+[\s,]*)+)", line):
+            used |= set(KID.findall(g.group(1)))
+    return queries, urls, used, {"exists"}
+
+
+def read_calls(path: Path) -> tuple[list[dict], list[dict], list[str]]:
+    """Return (all calls, calls of the latest run with its header first, error lines)."""
+    calls, runs, errors = [], [], []
+    if not path.is_file():
+        return calls, runs, errors
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            errors.append(line[:80])
+            continue
+        if "run" in rec:
+            runs.append([rec])
+        elif "error" in rec:
+            errors.append(rec["error"])
+        else:
+            calls.append(rec)
+            if not runs:
+                runs.append([{"run": 1, "mode": "brief"}])
+            runs[-1].append(rec)
+    return calls, runs, errors
+
+
+def scan_brief(path: str):
+    read_file(path)  # exits 2 if missing
+    b = Brief(Path(path))
+    folder = Path(path).parent
+    rep = Report(["Grounding", "Conciseness", "Relevance", "Budget", "Privacy"])
+
+    if not b.new_rules:
+        rep.add("Grounding", b.where.get("stage", 1), "brief predates the research rules (no log: field): redo it", "")
+    # Grounding: the brief itself
+    q_log, log_urls, used, log_ok = read_log(folder / "research-log.md")
+    if not log_ok:
+        rep.add("Grounding", 0, "research-log.md is missing", "")
+    for kid, f in b.facts.items():
+        if f["status"] not in STATUSES:
+            rep.add("Grounding", f["line"], f"{kid} has status \"{f['status']}\"; only confirmed or abstract only", "")
+        if not f["urls"]:
+            rep.add("Grounding", f["line"], f"{kid} has no source URL", "")
+        if f["text"].count('under "') < len(f["urls"]):
+            rep.add("Grounding", f["line"], f"{kid} lacks a locator (under \"…\") for each source", "")
+        if log_ok and kid not in used:
+            rep.add("Grounding", f["line"], f"{kid} has no log entry", "")
+    # Grounding: raw calls against the log
+    calls, runs, errors = read_calls(folder / "research-calls.jsonl")
+    for e in errors:
+        rep.add("Grounding", 0, "hook error line", e)
+    if not calls:
+        if q_log or log_urls:
+            rep.add("Grounding", 0, "No raw call list: the hook didn't run", "")
+    else:
+        q_raw = {c.get("query", "").strip() for c in calls if c.get("tool") == "WebSearch"}
+        u_raw = {norm_url(c.get("url", "")) for c in calls if c.get("tool") == "WebFetch"}
+        q_logset = set(q_log)
+        for q in sorted(q_raw - q_logset):
+            rep.add("Grounding", 0, "search not in the log", q)
+        for u in sorted(u_raw - log_urls):
+            rep.add("Grounding", 0, "fetch not in the log", u)
+        for q in sorted(q_logset - q_raw):
+            rep.add("Grounding", 0, "log search with no raw call", q)
+        for u in sorted(log_urls - u_raw):
+            rep.add("Grounding", 0, "log page with no raw call", u)
+
+    # Conciseness
+    sources = [n for n, t in b.sec.get("Sources", []) if t.strip().startswith("-") and MD_LINK.search(t)]
+    if not 3 <= len(sources) <= 6:
+        rep.add("Conciseness", sources[0] if sources else 0, f"{len(sources)} sources, not 3–6", "")
+    quotes = [(n, t) for n, t in b.sec.get("Quotes", []) if t.strip().startswith('- "')]
+    if len(quotes) > 2:
+        rep.add("Conciseness", quotes[0][0], f"{len(quotes)} quotes, at most 2", "")
+    for n, t in quotes:
+        m = re.match(r'^\s*-\s+"(.*)"', t.split("[wording unverified]")[0].rstrip())
+        if m and len(m.group(1)) > 125:
+            rep.add("Conciseness", n, f"quote over 125 characters ({len(m.group(1))})", m.group(1)[:40] + " …")
+        if "[wording unverified]" not in t:
+            rep.add("Conciseness", n, "quote without [wording unverified]", "")
+    angles = md_sections([t for _, t in b.sec.get("Angles", [])], 0, "### ")
+    if not 2 <= len(angles) <= 3:
+        rep.add("Conciseness", 0, f"{len(angles)} angles, not 2–3", "")
+    for kid, f in b.facts.items():
+        before = f["text"].split("[")[0]
+        if len(sentences(before)) > 1:
+            rep.add("Conciseness", f["line"], f"{kid} is more than one sentence", before[:40] + " …")
+
+    # Relevance
+    cited = set()
+    for name, alines in angles.items():
+        for _, t in alines:
+            if t.strip().lower().startswith("- backing"):
+                ids = set(KID.findall(t))
+                cited |= ids
+                for k in sorted(ids - set(b.facts)):
+                    rep.add("Relevance", 0, f"angle \"{name[:40]}\" cites {k}, which isn't a Key fact", "")
+    for kid, f in b.facts.items():
+        if kid not in cited:
+            rep.add("Relevance", f["line"], f"{kid} backs no angle", "")
+
+    # Budget: the latest run
+    if runs:
+        head, run_calls = runs[-1][0], runs[-1][1:]
+        mode = head.get("mode", "brief")
+        soft, hard, fmax = LIMITS.get(mode, LIMITS["brief"])
+        ns = sum(1 for c in run_calls if c.get("tool") == "WebSearch")
+        nf = sum(1 for c in run_calls if c.get("tool") == "WebFetch")
+        rep.stats.append(f"Run {head.get('run', '?')} ({mode}): {ns} searches, {nf} fetches.")
+        if ns > hard:
+            rep.add("Budget", 0, f"{ns} searches: over the hard stop of {hard}", "")
+        elif ns > soft:
+            rep.add("Budget", 0, f"{ns} searches: over {soft}", "")
+        if nf > fmax:
+            rep.add("Budget", 0, f"{nf} fetches: over {fmax}", "")
+        # frontmatter counts belong to the latest brief or redo run
+        main = next((r for r in reversed(runs) if r[0].get("mode") in ("brief", "redo")), None)
+        if main:
+            ms = sum(1 for c in main[1:] if c.get("tool") == "WebSearch")
+            mf = sum(1 for c in main[1:] if c.get("tool") == "WebFetch")
+            for key, real in (("searches_used", ms), ("fetches_used", mf)):
+                val = b.fm.get(key, "")
+                if val.isdigit() and int(val) != real:
+                    rep.add("Budget", b.where.get(key, 0), f"{key} is {val}, the raw list has {real}", "")
+
+    # Privacy
+    for c in calls:
+        what = c.get("query") or c.get("url", "")
+        if c.get("decision") == "deny":
+            rep.notes.append(f"denied {c.get('tool')}: {what} ({c.get('reason', '')})")
+            continue
+        for field in ("query", "url", "prompt"):
+            why = privacy_problem(str(c.get(field, "")))
+            if why:
+                rep.add("Privacy", 0, f"{c.get('tool')} {field} {why}", what)
+        if c.get("tool") == "WebFetch" and blocked_host(c.get("url", "")):
+            rep.add("Privacy", 0, "fetch to a blocked library", c.get("url", ""))
+
+    # The researcher's verdict against this scan
+    for n, t in b.sec.get("Quality", []):
+        m = re.match(r"^\s*-\s+(Grounding|Conciseness|Relevance):\s*(ok|weak)", t)
+        if m and m.group(2) == "ok" and rep.flags[m.group(1)]:
+            rep.add(m.group(1), n, f"Quality says {m.group(1)} ok; scan disagrees", "")
+
+    rep.print()
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Voice scan for a Draft or a Teaser. Flags only.")
-    ap.add_argument("mode", choices=["draft", "teaser"])
+    ap = argparse.ArgumentParser(description="Scan a Draft, a Teaser or a Research brief. Flags only.")
+    ap.add_argument("mode", choices=["draft", "teaser", "brief"])
     ap.add_argument("path")
     ap.add_argument("--post", help="the Post file, for the Teaser's copy check")
     try:
@@ -493,6 +834,8 @@ def main():
         pass
     if args.mode == "draft":
         scan_draft(args.path)
+    elif args.mode == "brief":
+        scan_brief(args.path)
     else:
         scan_teaser(args.path, args.post)
     sys.exit(0)

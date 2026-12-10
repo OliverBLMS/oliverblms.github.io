@@ -16,6 +16,30 @@ _Avoid_: queue, inbox
 What the pipeline found out about an Idea: sources, facts, and possible angles to pick from.
 _Avoid_: research notes, report
 
+**Source tier**:
+How far a source can be trusted, set by what kind of document it is (a standard, a peer-reviewed paper, trade press, a forum thread), not by who published it.
+_Avoid_: source rating, trusted list
+
+**Key fact**:
+A claim in a Research brief that passed the verification rule; the only kind of fact a Post may state.
+_Avoid_: finding, data point
+
+**Verification status**:
+What the researcher actually read for a Key fact: *confirmed* (the source, asked for that exact fact, returned it) or *abstract only* (a paper fact read only in its abstract). Anything weaker isn't a Key fact.
+_Avoid_: confidence, score
+
+**Grounding**:
+Every Key fact in a Research brief can be traced to a page in the Research log that stated it. A Key fact without that trace is a hallucination.
+_Avoid_: hallucination check, faithfulness
+
+**Fact trace**:
+The link from each outside fact in a Post back to the Key fact that backs it. The author's own experience and opinion need no trace.
+_Avoid_: citation check, fact-check
+
+**Research log**:
+The record of every search and every page consulted for an Idea, and what came of each.
+_Avoid_: audit trail, source list
+
 **Outline**:
 The agreed structure of a post, built from the chosen angle, before any prose is written.
 _Avoid_: plan, skeleton

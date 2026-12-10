@@ -3,7 +3,7 @@ name: post
 description: Blog writing Pipeline. Takes one Idea through Research brief, Outline, Draft and Teaser, with a Checkpoint after each, and adds Ideas to the Backlog.
 disable-model-invocation: true
 argument-hint: '[ "<idea text or link>" | idea "<text>" | <slug> [brief|outline|draft|teaser] ]'
-allowed-tools: Bash(grep *) Bash(ls *) Bash(cat *) Bash(date *) Bash(python .claude/skills/post/scripts/scan.py *) Bash(hugo list *)
+allowed-tools: Bash(grep *) Bash(ls *) Bash(cat *) Bash(date *) Bash(python .claude/skills/post/scripts/scan.py *) Bash(python .claude/skills/post/scripts/log_call.py *) Bash(hugo list *)
 ---
 
 # /post
